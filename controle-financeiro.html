@@ -131,7 +131,17 @@
   .btn-add-material{ width:100%; padding:10px; background:none; border:1px dashed var(--line); color:var(--salvia); font-family:inherit; font-size:11.5px; letter-spacing:.06em; text-transform:uppercase; cursor:pointer; margin-bottom:4px; }
   .btn-add-material:hover{ border-color:var(--terracota); color:var(--terracota); }
 
-  .tm-row.tm-rentab{ grid-template-columns:1.6fr 1fr 1fr 1fr; }
+  .tm-row.tm-rentab{ grid-template-columns:1.5fr 1fr 1fr 1fr 1fr; }
+  .rentab-nota{ padding:9px 18px; font-size:11px; color:var(--salvia); border-bottom:.5px solid var(--line); line-height:1.5; }
+  .previsao{ display:none; margin-top:14px; background:var(--pergaminho); border:1px solid var(--line); padding:12px 14px; }
+  .previsao.ativa{ display:block; }
+  .previsao .pv-tit{ font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--salvia); font-weight:600; margin:0 0 6px; }
+  .previsao .pv-linha{ display:flex; justify-content:space-between; gap:12px; font-size:13px; padding:4px 0; color:var(--ink); }
+  .previsao .pv-linha span:last-child{ white-space:nowrap; }
+  .previsao .pv-total{ border-top:1px solid var(--line); margin-top:4px; padding-top:8px; font-weight:700; }
+  .previsao .pv-total.pos span:last-child{ color:var(--verde); }
+  .previsao .pv-total.neg span:last-child{ color:var(--vermelho); }
+  .previsao .pv-nota{ font-size:11.5px; color:var(--ink-soft); line-height:1.5; margin:8px 0 0; }
 
   .link-planilha{ display:inline-block; margin-top:10px; font-size:11px; color:var(--salvia); text-decoration:underline; }
   .carregando{ text-align:center; padding:60px 20px; color:var(--salvia); font-size:13px; }
@@ -319,6 +329,9 @@
           <input type="date" id="ent-data" required>
           <label>Cliente / Descrição</label>
           <input type="text" id="ent-desc" placeholder="Ex: Retorno (André)" required>
+          <label>É sessão de um pacote já pago?</label>
+          <select id="ent-pacote"><option value="">Não, é um recebimento novo</option></select>
+          <div id="ent-campos-valor">
           <label>Categoria</label>
           <select id="ent-categoria">
             <option>Consulta</option>
@@ -330,9 +343,11 @@
           </select>
           <label>Valor recebido (R$)</label>
           <input type="number" id="ent-valor" step="0.01" min="0" placeholder="0,00" required>
+          </div>
           <label>Materiais utilizados (opcional)</label>
           <div class="materiais-lista" id="ent-materiais-lista"></div>
           <button type="button" class="btn-add-material" id="ent-add-material">+ adicionar material</button>
+          <div class="previsao" id="ent-previsao"></div>
           <button type="submit">Adicionar entrada</button>
           <p class="form-msg" id="ent-msg"></p>
         </form>
@@ -717,8 +732,8 @@ function parseLinhas(rows) {
 }
 
 function parseEntradas(rows) {
-  return (rows || []).filter(r => r && r[0]).map(r => ({
-    data: r[0], desc: r[1] || '', categoria: r[2] || '', valor: parseFloat(String(r[3]).replace(',', '.')) || 0, id: r[4] || '',
+  return (rows || []).map((r, i) => ({ r, linha: i + 2 })).filter(x => x.r && x.r[0]).map(({ r, linha }) => ({
+    linha, data: r[0], desc: r[1] || '', categoria: r[2] || '', valor: parseFloat(String(r[3]).replace(',', '.')) || 0, id: r[4] || '',
   }));
 }
 
@@ -973,15 +988,39 @@ function importarMateriaisPendentes() {
   msg.className = 'form-msg ok';
 }
 
-function calcularRentabilidadePorAtendimento() {
-  const custosPorId = {};
+// Imposto previsto e custo fixo por atendimento, vindos dos Ajustes da precificação.
+function taxaImposto() { return configPreco.imposto || 0; }
+function fixoPorAtendimento() { return configPreco.atend_mes > 0 ? configPreco.custo_fixo / configPreco.atend_mes : 0; }
+function custoUnitarioMaterial(nome) {
+  const est = encontrarItemEstoque(nome);
+  return est ? est.custoUnitario : (buscarCustoCatalogo(nome) ?? 0);
+}
+// Material e sessões (dias com material lançado) de cada atendimento ou pacote.
+function consumoPorId() {
+  const porId = {};
   consumo.forEach(c => {
     if (!c.atendimentoId) return;
-    custosPorId[c.atendimentoId] = (custosPorId[c.atendimentoId] || 0) + c.custoTotal;
+    const g = porId[c.atendimentoId] || (porId[c.atendimentoId] = { custo: 0, dias: new Set() });
+    g.custo += c.custoTotal;
+    if (c.data) g.dias.add(c.data);
   });
+  return porId;
+}
+function resultadoAtendimento(receita, material, sessoes) {
+  const imposto = receita * taxaImposto();
+  const fixo = fixoPorAtendimento() * Math.max(sessoes, 1);
+  return { imposto, fixo, fica: receita - material - imposto - fixo };
+}
+
+function calcularRentabilidadePorAtendimento() {
+  const porId = consumoPorId();
   return entradas
-    .filter(e => e.id && custosPorId[e.id] !== undefined)
-    .map(e => ({ desc: e.desc, data: e.data, receita: e.valor, custoMaterial: custosPorId[e.id], margem: e.valor - custosPorId[e.id] }))
+    .filter(e => e.id && porId[e.id])
+    .map(e => {
+      const g = porId[e.id];
+      const r = resultadoAtendimento(e.valor, g.custo, g.dias.size);
+      return { desc: e.desc, data: e.data, pacote: e.categoria === 'Pacote de Sessões', sessoes: g.dias.size, receita: e.valor, custoMaterial: g.custo, ...r };
+    })
     .sort((a, b) => (parseDataSegura(b.data)?.getTime() ?? 0) - (parseDataSegura(a.data)?.getTime() ?? 0));
 }
 
@@ -989,21 +1028,100 @@ function renderRentabilidade() {
   const linhas = calcularRentabilidadePorAtendimento();
   const tabela = document.getElementById('tabela-rentabilidade');
   if (!linhas.length) { tabela.innerHTML = '<div class="vazio">Nenhum atendimento com materiais registrado ainda.</div>'; return; }
+  const pct = Math.round(taxaImposto() * 1000) / 10;
   tabela.innerHTML = `
+    <div class="rentab-nota">"P/ você" é o que fica depois de descontar o material, o imposto previsto (${String(pct).replace('.', ',')}%) e o custo fixo de ${fmtBRL(fixoPorAtendimento())} por sessão.</div>
     <div class="tm-row tm-rentab tm-cab">
       <div class="tm-mes">Atendimento</div>
       <div class="tm-num">Receita</div>
-      <div class="tm-num">Custo material</div>
-      <div class="tm-num">Margem</div>
+      <div class="tm-num">Material</div>
+      <div class="tm-num">Imposto</div>
+      <div class="tm-num">P/ você</div>
     </div>
-  ` + linhas.map(l => `
+  ` + linhas.map(l => {
+    const d = parseDataSegura(l.data);
+    const sub = [d ? d.toLocaleDateString('pt-BR') : '', l.pacote ? `pacote · ${l.sessoes} ${l.sessoes === 1 ? 'sessão' : 'sessões'}` : ''].filter(Boolean).join(' · ');
+    return `
     <div class="tm-row tm-rentab">
-      <div class="tm-mes">${l.desc}</div>
+      <div class="tm-mes">${esc(l.desc)}${sub ? `<small>${sub}</small>` : ''}</div>
       <div class="tm-num pos">${fmtBRL(l.receita)}</div>
       <div class="tm-num neg">${fmtBRL(l.custoMaterial)}</div>
-      <div class="tm-num ${l.margem >= 0 ? 'pos' : 'neg'}">${fmtBRL(l.margem)}</div>
-    </div>
-  `).join('');
+      <div class="tm-num neg">${fmtBRL(l.imposto)}</div>
+      <div class="tm-num ${l.fica >= 0 ? 'pos' : 'neg'}">${fmtBRL(l.fica)}</div>
+    </div>`;
+  }).join('');
+}
+
+// ── Lançamento: pacote já pago e previsão do que fica ───────────────────────
+function pacotesRecebidos() {
+  return entradas.filter(e => e.categoria === 'Pacote de Sessões')
+    .sort((a, b) => (parseDataSegura(b.data)?.getTime() ?? 0) - (parseDataSegura(a.data)?.getTime() ?? 0));
+}
+function atualizarListaPacotes() {
+  const sel = document.getElementById('ent-pacote');
+  const atual = sel.value;
+  sel.innerHTML = '<option value="">Não, é um recebimento novo</option>' + pacotesRecebidos().map(p => {
+    const d = parseDataSegura(p.data);
+    return `<option value="${p.linha}">${esc(p.desc)} · ${fmtBRL(p.valor)}${d ? ' · ' + d.toLocaleDateString('pt-BR') : ''}</option>`;
+  }).join('');
+  if ([...sel.options].some(o => o.value === atual)) sel.value = atual;
+  aplicarModoPacote();
+}
+function pacoteSelecionado() {
+  const v = document.getElementById('ent-pacote').value;
+  return v ? entradas.find(e => String(e.linha) === v) || null : null;
+}
+function aplicarModoPacote() {
+  const pac = pacoteSelecionado();
+  document.getElementById('ent-campos-valor').style.display = pac ? 'none' : '';
+  document.getElementById('ent-valor').required = !pac;
+  document.getElementById('ent-desc').required = !pac;
+  document.querySelector('#form-entrada button[type="submit"]').textContent = pac ? 'Registrar sessão do pacote' : 'Adicionar entrada';
+  atualizarPrevisao();
+}
+function materiaisDoForm() {
+  return Array.from(document.querySelectorAll('#ent-materiais-lista .material-row')).map(row => ({
+    item: row.querySelector('.mat-item').value.trim(),
+    quantidade: parseFloat(row.querySelector('.mat-qtd').value),
+  })).filter(m => m.item && m.quantidade > 0);
+}
+function atualizarPrevisao() {
+  const box = document.getElementById('ent-previsao');
+  const material = materiaisDoForm().reduce((a, m) => a + m.quantidade * custoUnitarioMaterial(m.item), 0);
+  const pac = pacoteSelecionado();
+  const pct = String(Math.round(taxaImposto() * 1000) / 10).replace('.', ',');
+  const avisoImposto = taxaImposto() > 0 ? '' : '<p class="pv-nota">O imposto está em 0%. Preencha a sua alíquota em Precificação, Ajustes.</p>';
+  const linha = (rot, v, sinal) => `<div class="pv-linha"><span>${rot}</span><span>${sinal}${fmtBRL(v)}</span></div>`;
+  if (pac) {
+    const g = consumoPorId()[pac.id] || { custo: 0, dias: new Set() };
+    const data = document.getElementById('ent-data').value;
+    const dias = new Set(g.dias); if (material > 0 && data) dias.add(data);
+    const matTotal = g.custo + material;
+    const r = resultadoAtendimento(pac.valor, matTotal, dias.size);
+    box.innerHTML = `<p class="pv-tit">Pacote: ${esc(pac.desc)}</p>
+      ${linha('Material desta sessão', material, '')}
+      <p class="pv-tit" style="margin-top:10px">Pacote até agora, com esta sessão (${dias.size} ${dias.size === 1 ? 'sessão' : 'sessões'})</p>
+      ${linha('Valor recebido', pac.valor, '')}
+      ${linha('Material de todas as sessões', matTotal, '− ')}
+      ${linha(`Imposto previsto (${pct}%)`, r.imposto, '− ')}
+      ${linha(`Custo fixo (${dias.size} × ${fmtBRL(fixoPorAtendimento())})`, r.fixo, '− ')}
+      <div class="pv-linha pv-total ${r.fica >= 0 ? 'pos' : 'neg'}"><span>Fica para você</span><span>${fmtBRL(r.fica)}</span></div>
+      <p class="pv-nota">O valor do pacote não é lançado de novo; só o material desta sessão.</p>${avisoImposto}`;
+    box.classList.add('ativa');
+    return;
+  }
+  const valor = parseFloat(document.getElementById('ent-valor').value) || 0;
+  if (!valor && !material) { box.classList.remove('ativa'); box.innerHTML = ''; return; }
+  const r = resultadoAtendimento(valor, material, 1);
+  const ehPacote = document.getElementById('ent-categoria').value === 'Pacote de Sessões';
+  box.innerHTML = `<p class="pv-tit">Previsão deste lançamento</p>
+    ${linha('Valor recebido', valor, '')}
+    ${linha('Material', material, '− ')}
+    ${linha(`Imposto previsto (${pct}%)`, r.imposto, '− ')}
+    ${linha('Custo fixo por atendimento', r.fixo, '− ')}
+    <div class="pv-linha pv-total ${r.fica >= 0 ? 'pos' : 'neg'}"><span>Fica para você${ehPacote ? ' (por enquanto)' : ''}</span><span>${fmtBRL(r.fica)}</span></div>
+    ${ehPacote ? '<p class="pv-nota">O material das próximas sessões ainda vai sair desse valor. Nas próximas sessões, escolha este pacote em "É sessão de um pacote já pago?".</p>' : ''}${avisoImposto}`;
+  box.classList.add('ativa');
 }
 
 // ── Precificação ─────────────────────────────────────────────────────────────
@@ -2740,6 +2858,7 @@ async function iniciarPreco() {
   try {
     await carregarPreco();
     renderEditorServicos(); renderParametros(); renderPreco(); renderizarSim();
+    renderRentabilidade(); atualizarPrevisao();
     await carregarComparacoes(); renderComparacoesSalvas();
   } catch (e) {
     document.getElementById('tabela-precos').innerHTML = `<div class="vazio">Erro ao carregar a precificação: ${esc(e.message)}</div>`;
@@ -2760,6 +2879,7 @@ async function entrarNoApp() {
     renderRentabilidade();
     renderRecentes();
     atualizarListaItensEstoque();
+    atualizarListaPacotes();
     document.getElementById('carregando').style.display = 'none';
     document.getElementById('conteudo').style.display = 'block';
     importarMateriaisPendentes();
@@ -2771,7 +2891,7 @@ async function entrarNoApp() {
 
 async function atualizarTudo() {
   await carregarDados();
-  renderKPIs(); renderResumoMensal(); renderEstoque(); renderRentabilidade(); renderRecentes(); atualizarListaItensEstoque();
+  renderKPIs(); renderResumoMensal(); renderEstoque(); renderRentabilidade(); renderRecentes(); atualizarListaItensEstoque(); atualizarListaPacotes();
   renderRealidade();
 }
 
@@ -2803,10 +2923,13 @@ function criarLinhaMaterial() {
     <input type="number" class="mat-qtd" step="0.01" min="0" placeholder="Qtd">
     <button type="button" class="btn-remover">×</button>
   `;
-  row.querySelector('.btn-remover').addEventListener('click', () => row.remove());
+  row.querySelector('.btn-remover').addEventListener('click', () => { row.remove(); atualizarPrevisao(); });
   document.getElementById('ent-materiais-lista').appendChild(row);
 }
 document.getElementById('ent-add-material').addEventListener('click', criarLinhaMaterial);
+document.getElementById('form-entrada').addEventListener('input', atualizarPrevisao);
+document.getElementById('ent-categoria').addEventListener('change', atualizarPrevisao);
+document.getElementById('ent-pacote').addEventListener('change', aplicarModoPacote);
 
 document.getElementById('form-entrada').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -2814,13 +2937,27 @@ document.getElementById('form-entrada').addEventListener('submit', async (e) => 
   const msg = document.getElementById('ent-msg');
   btn.disabled = true; msg.className = 'form-msg';
   try {
-    const materiais = Array.from(document.querySelectorAll('#ent-materiais-lista .material-row')).map(row => ({
-      item: row.querySelector('.mat-item').value.trim(),
-      quantidade: parseFloat(row.querySelector('.mat-qtd').value),
-    })).filter(m => m.item && m.quantidade > 0);
-
+    const materiais = materiaisDoForm();
     const data = document.getElementById('ent-data').value;
-    const atendimentoId = materiais.length ? `A${Date.now()}` : '';
+    const pac = pacoteSelecionado();
+    if (pac) {
+      // Sessão de pacote já pago: não lança valor de novo, só o material, ligado ao pacote.
+      if (!materiais.length) throw new Error('adicione os materiais usados nesta sessão.');
+      let id = pac.id;
+      if (!id) {
+        id = `A${Date.now()}`;
+        await sheetsFetch(`${spreadsheetId}/values/${encodeURIComponent(`'${SHEET_ENTRADAS}'!E${pac.linha}`)}?valueInputOption=RAW`, { method: 'PUT', body: JSON.stringify({ values: [[id]] }) });
+      }
+      for (const m of materiais) await registrarConsumo(data, id, m.item, m.quantidade);
+      await atualizarTudo();
+      e.target.reset(); document.getElementById('ent-data').value = hoje();
+      document.getElementById('ent-materiais-lista').innerHTML = '';
+      aplicarModoPacote();
+      msg.textContent = `Sessão registrada no pacote ${pac.desc}!`; msg.className = 'form-msg ok';
+      return;
+    }
+    const categoria = document.getElementById('ent-categoria').value;
+    const atendimentoId = (materiais.length || categoria === 'Pacote de Sessões') ? `A${Date.now()}` : '';
     const valores = [[data, document.getElementById('ent-desc').value, document.getElementById('ent-categoria').value, parseFloat(document.getElementById('ent-valor').value), atendimentoId]];
     await sheetsFetch(`${spreadsheetId}/values/${encodeURIComponent(`'${SHEET_ENTRADAS}'!A:E`)}:append?valueInputOption=USER_ENTERED`, { method: 'POST', body: JSON.stringify({ values: valores }) });
 
@@ -2831,6 +2968,7 @@ document.getElementById('form-entrada').addEventListener('submit', async (e) => 
     await atualizarTudo();
     e.target.reset(); document.getElementById('ent-data').value = hoje();
     document.getElementById('ent-materiais-lista').innerHTML = '';
+    aplicarModoPacote();
     msg.textContent = 'Entrada adicionada!'; msg.className = 'form-msg ok';
   } catch (err) {
     msg.textContent = 'Erro: ' + err.message; msg.className = 'form-msg erro';
