@@ -188,6 +188,10 @@
   .sig .role{ font-size:9.4px; color:var(--cipreste); font-weight:600; letter-spacing:.02em; }
   .sig .hint{ font-size:8px; color:var(--salvia); margin-top:2px; letter-spacing:.04em; }
 
+  .resp-fields{ text-align:left; margin:4px 30px 0 0; display:flex; flex-direction:column; gap:5px; }
+  .resp-fields .rf{ display:flex; align-items:flex-end; gap:6px; font-size:8.4px; letter-spacing:.06em; color:var(--salvia); font-weight:600; white-space:nowrap; }
+  .resp-fields .rf .fld{ flex:1; font-size:10.5px; letter-spacing:normal; font-weight:400; }
+
   /* ---------- FOOTER ---------- */
   footer{
     margin-top:auto;
@@ -348,7 +352,11 @@
           <div class="sig">
             <div class="line" style="margin: 30px 0px 4px;"></div>
             <div class="role">Responsável Legal <span style="font-weight:400;">(se menor ou incapaz)</span></div>
-            <div class="hint" style="text-align: left; margin: 2px 30px 0px 0px;">Nome __________________________________________________________________<br>CPF ___________________________________________________________________<br> Grau de parentesco _______________________________________________________</div>
+            <div class="resp-fields">
+              <label class="rf"><span>Nome</span><input class="fld" type="text" data-k="resp_nome"></label>
+              <label class="rf"><span>CPF</span><input class="fld" type="text" data-k="resp_cpf"></label>
+              <label class="rf"><span>Grau de parentesco</span><input class="fld" type="text" data-k="resp_parentesco"></label>
+            </div>
           </div>
           <div class="sig" style="flex:1 1 100%; max-width:280px; margin: -28px 185px 0px 3px; text-align: center; padding: 0px;">
             <img class="sig-stamp" src="assets/assinatura-bruna.png" alt="Assinatura de Bruna Arguelles">
